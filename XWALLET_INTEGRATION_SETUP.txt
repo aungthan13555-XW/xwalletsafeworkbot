@@ -1,0 +1,39 @@
+X-WALLET Attendance Push Integration for Bot A
+
+This update preserves the existing Bot A Telegram polling process. It does NOT create
+another Telegram bot instance and does NOT call getUpdates for the attendance bot.
+Bot A continues to use BOT_TOKEN and its existing GROUP_CHAT_ID.
+
+Add these Railway variables to the EXISTING Bot A service:
+- XWALLET_ATTENDANCE_URL=https://YOUR-XWALLET-RAILWAY-DOMAIN
+- ATTENDANCE_INGEST_SECRET=the exact same secret used by the X-WALLET service
+
+Keep all existing Bot A variables unchanged:
+- BOT_TOKEN
+- GROUP_CHAT_ID
+- ADMIN_ID (if used)
+- LATE_BOT_TOKEN / LATE_GROUP_ID (if used)
+
+In the X-WALLET Railway service:
+- ATTENDANCE_INGEST_SECRET must match Bot A exactly.
+- In X-WALLET Admin > Telegram employee attendance/check-in configuration,
+  enable the integration and set Group Chat ID to the same GROUP_CHAT_ID used by Bot A.
+- Map each employee's Telegram User ID to the corresponding X-WALLET employee account.
+
+Important Group Chat ID requirement:
+- The Bot A Railway variable GROUP_CHAT_ID and the X-WALLET Admin attendance Group Chat ID must be exactly the same numeric group ID.
+- Bot A includes that ID in every signed event; X-WALLET rejects events from any other group ID to prevent false attendance records.
+- The employee Telegram User ID must also be mapped to the correct active X-WALLET employee.
+
+Events sent:
+- break: when a valid employee presses Eat / Smoking / Pee / Toilet / Other
+- return: when the same employee presses Return
+- Each event has a unique event_id and Bot A retries temporary delivery failures up to three times.
+
+The HTTP events are queued and sent by one background worker in order. Bot A's
+Telegram polling remains unchanged. If the X-WALLET service is temporarily unavailable,
+Bot A still works normally; the push failure is logged in Railway logs.
+
+Endpoint:
+POST /api/integrations/attendance/events
+Header: X-Attendance-Secret
