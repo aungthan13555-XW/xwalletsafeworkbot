@@ -39,59 +39,64 @@ POST /api/integrations/attendance/events
 Header: X-Attendance-Secret
 
 
-Monthly discipline statistics (late / timeout / leave / points / early leave)
-----------------------------------------------------------------------------
-The bot stores monthly discipline totals and an append-only event history in
-`discipline_stats.json`. It also keeps attendance.json and registered_users.json.
+Monthly discipline statistics additions
+----------------------------------------
+Set DATA_DIR to the Railway Volume Mount Path. For this deployment, if the
+Volume Mount Path is /app/data, set DATA_DIR=/app/data. Existing attendance.json
+and registered_users.json files are copied into DATA_DIR only if the target
+files do not already exist. Do not delete the Volume.
 
-Railway Volume persistence:
-- Set DATA_DIR to the exact mount path shown in the Railway Volume settings
-  (for example /data only if your volume is actually mounted at /data).
-- Keep the volume attached to this same worker service.
-- If DATA_DIR is set and the old JSON files are in the app working directory,
-  the bot copies attendance.json and registered_users.json into DATA_DIR once
-  when the destination files do not already exist.
-- Do not point DATA_DIR at a temporary directory.
+The bot creates discipline_stats.json in DATA_DIR. It stores monthly totals and
+permanent event history. A new month starts automatically when Yangon local
+calendar month changes; previous month data is not deleted.
 
-The monthly view changes automatically at 00:00 Yangon time on the first day
-of each month. Previous months and the detailed event history are retained.
-Use /monthly_stats in the late/discipline group to display the current month.
+Checkout messages now include:
+- Late
+- Early Leave
+- TIMEOUT
+- Leave (approved leave days)
+- Deducted Points
+- Statistics Period: YYYY/M月
 
-The late-group bot must be allowed to read group messages:
-- Add the bot to the configured LATE_GROUP_ID group.
-- Make it an administrator or disable BotFather privacy mode if you need it
-  to read ordinary group messages.
-- Telegram does not send messages authored by unrelated bots to another bot.
-  Alerts sent by this project through LATE_BOT_TOKEN are recorded directly.
-  If a different bot posts the leave-approval or discipline alert, that source
-  bot must send the event to this bot or to the X-WALLET integration; otherwise
-  Telegram prevents this bot from observing that other bot's message.
+Admin commands (ADMIN_ID must match the administrator's Telegram numeric ID):
+- /leaveapproved <telegram_user_id> one [YYYY-MM-DD] [reason]
+  Records one approved leave day. If the date is omitted, Yangon today is used.
+  That employee is excluded from the existing missed-check-in alert for that date.
+- /deduct <telegram_user_id> <points> [reason]
+  Records the number of deducted points.
+- /monthly_stats
+  Shows this month's totals.
 
-Classification:
-- late: message contains "late" or "迟到"
-- timeout: message contains "TIMEOUT" or "超时"
-- early leave: message contains "Early Leave", "提前下班", or "早退"
-- leave day: message explicitly contains "请假", "leave approved",
-  "approved leave", "day off approved", or "leave: approved"
-- points: message contains a deduction phrase such as "Deduct 1 point".
-Leave days are counted once per employee per calendar day. Unrecognized wording
-is not guessed as leave, to avoid recording an ordinary missed-check-in as leave.
+Important limitation for approval messages from another Telegram bot:
+Telegram bots do not receive messages sent by other bots through the Bot API.
+Therefore this attendance bot cannot automatically read the X-Wallet Rest-Bot's
+"Leave approved" message from the group. To record an approval automatically,
+the Rest-Bot must be modified to call an integration endpoint or send a supported
+server-to-server event. Until that integration exists, an administrator must run
+/leaveapproved in the group for the attendance bot to record the approved leave.
 
 
-Railway restart recovery and Telegram polling protection
--------------------------------------------------------
-- Set DATA_DIR to the actual Volume mount path. The supplied deployment uses
-  /app/data only when that is the Mount Path shown in Railway.
-- runtime_state.json is written inside DATA_DIR and stores in-progress check-ins,
-  active breaks, and per-shift activity counters. It is atomically replaced.
-- After restart, active check-ins and break timers are restored. Elapsed break
-  time is calculated from the original start timestamp; it is not reset.
-- A shared-volume lock file prevents overlapping deployments using the same
-  volume from polling the same Telegram bot token concurrently.
-- Keep the Railway service at one replica. Stop any older service/deployment
-  that uses the same BOT_TOKEN or LATE_BOT_TOKEN. A Telegram 409 Conflict means
-  another process is still calling getUpdates with that token; application
-  retry logic cannot make two independent pollers safe.
-- Polling retries transient network/API errors with backoff. 409 conflicts are
-  logged and retried more slowly while the duplicate poller is removed.
-- Keep the Volume attached to this same service and do not delete runtime_state.json.
+Railway restart recovery (added in this version)
+------------------------------------------------
+- Keep the Railway Volume attached to this same Bot service.
+- Set DATA_DIR to the exact Volume Mount Path. For the supplied deployment:
+  DATA_DIR=/app/data.
+- The bot writes runtime_state.json into DATA_DIR. It contains only active
+  check-in state, active activity state, per-shift activity counters, and
+  activity timeout flags. It is written atomically after state transitions.
+- On startup the bot restores active check-ins, current activities and the
+  original activity start times. Activity timeout timers resume from the
+  original start time; a restart does not grant a fresh break allowance.
+- Keep this Railway service at one replica. Do not run another service, local
+  process, or host using the same BOT_TOKEN. A per-Volume OS lock prevents
+  overlapping processes that share this mounted Volume from polling together.
+  It cannot coordinate a duplicate process using a different Volume.
+- LATE_BOT_TOKEN is used only to SEND notices to LATE_GROUP_ID in this code;
+  it does not start a second Telegram polling loop.
+- If Telegram returns 409 Conflict, another process outside this Volume lock
+  is still calling getUpdates with BOT_TOKEN. Stop that duplicate process;
+  repeated retries cannot make concurrent polling safe.
+- The first deployment of this recovery version cannot reconstruct a shift
+  that was active only in the old process memory before runtime_state.json
+  existed. Deploy at a shift boundary if possible. After the first successful
+  Check In / activity action, subsequent restarts can restore the saved state.
