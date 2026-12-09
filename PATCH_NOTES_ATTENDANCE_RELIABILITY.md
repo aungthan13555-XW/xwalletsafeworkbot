@@ -32,3 +32,9 @@ per token.
 ## Data
 Use `DATA_DIR=/app/data` only if Railway Volume Mount Path is `/app/data`.
 The patch does not delete attendance history or discipline history.
+
+
+## Follow-up startup crash fix
+- Added the missing `import hashlib` required by `acquire_telegram_polling_lock`.
+- The exact NameError shown in Railway deploy logs is addressed.
+- `bot.py` passed Python bytecode compilation after this correction.

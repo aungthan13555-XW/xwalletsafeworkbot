@@ -8,6 +8,7 @@ import uuid
 import time as time_module
 import re
 import shutil
+import hashlib
 from datetime import datetime, timedelta, time, date
 from zoneinfo import ZoneInfo
 import telebot
