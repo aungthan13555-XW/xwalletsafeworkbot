@@ -1,34 +1,34 @@
-# X-WALLET attendance and discipline extension
+# X-WALLET Work Bot — restart reliability patch
 
-Base source: uploaded `NEXBITSAFEWORKBOT_ATTENDANCE_RELIABILITY_FIX(1).zip`.
+## Base
+Built from the previously deployed `XWALLET_WORKBOT_MONTHLY_ATTENDANCE_FINAL.zip`.
 
-## Scope
-- Preserved the existing Bot A check-in/check-out, activity, return, timeout,
-  missing-check-in, and X-WALLET event-push flows.
-- Changed the checkout group label from `Nexbit-Safe` to `X-WALLET`.
-- Added monthly discipline counters for late arrivals, timeout alerts,
-  approved leave days, deducted points, and early departures.
-- Added `/monthly_stats` in the configured late/discipline group.
-- Added message de-duplication and an append-only event history.
-- Monthly counters roll over by Yangon calendar month; historical months are
-  retained rather than deleted.
-- Added DATA_DIR / Railway Volume storage support and one-time migration of
-  legacy attendance and registered-user JSON files when the destination is empty.
+## Root cause found from Railway logs
+Telegram returned API error 409: `Conflict: terminated by other getUpdates request`.
+This means more than one process/service/replica was polling the same Telegram bot token.
+The service can appear Online while its polling loop is repeatedly losing the update stream.
 
-## Important integration limits
-- Configure `DATA_DIR` to the exact Railway Volume mount path.
-- Telegram does not deliver messages authored by unrelated bots to another bot.
-  This code directly records messages sent using its configured LATE_BOT_TOKEN
-  and can process human messages visible to that bot. A different bot's
-  leave-approval notification needs source-side forwarding/webhook integration.
-- Leave days are only counted when the alert text explicitly identifies an
-  approved leave. The exact leave-approval message format was not included in
-  the supplied project/screenshots, so the classifier deliberately avoids
-  treating every "未打卡" notice as a leave day.
+## Changes limited to restart reliability
+- Added atomic `runtime_state.json` persistence under `DATA_DIR`.
+- Saves and restores active check-in state, current activity, activity counters,
+  and timeout state across Railway restarts.
+- Restores active activity timers using the original start timestamp, so a restart
+  does not grant a fresh break duration.
+- Persists state at check-in, activity start, Return, and Check Out transitions.
+- Added a per-token polling lock on the Railway Volume to prevent overlapping
+  deployments sharing that volume from polling the same token.
+- Added polling recovery with exponential backoff for transient errors and slower
+  retries with explicit diagnostics for Telegram 409 conflicts.
+- Corrected the checkout notification's escaped newline sequences so it renders
+  as separate lines.
 
-## Files changed
-- `bot.py`
-- `XWALLET_INTEGRATION_SETUP.txt`
-- `PATCH_NOTES_ATTENDANCE_RELIABILITY.md`
+## Important Railway requirement
+Set the service to one replica and stop any other service/deployment using the
+same BOT_TOKEN or LATE_BOT_TOKEN. The lock only coordinates processes sharing
+the same mounted Volume; it cannot coordinate a duplicate bot process that uses
+a different Volume. A 409 conflict must be resolved by leaving only one poller
+per token.
 
-No requirements, Procfile, attendance.json, or other application files were changed.
+## Data
+Use `DATA_DIR=/app/data` only if Railway Volume Mount Path is `/app/data`.
+The patch does not delete attendance history or discipline history.

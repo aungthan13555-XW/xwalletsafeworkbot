@@ -8,7 +8,7 @@ import uuid
 import time as time_module
 import re
 import shutil
-from datetime import datetime, timedelta, time
+from datetime import datetime, timedelta, time, date
 from zoneinfo import ZoneInfo
 import telebot
 from telebot.types import ReplyKeyboardMarkup
@@ -21,6 +21,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 DATA_FILE = os.path.join(DATA_DIR, "attendance.json")
 REGISTER_FILE = os.path.join(DATA_DIR, "registered_users.json")
 DISCIPLINE_FILE = os.path.join(DATA_DIR, "discipline_stats.json")
+RUNTIME_STATE_FILE = os.path.join(DATA_DIR, "runtime_state.json")
 
 def migrate_legacy_file(filename):
     legacy = os.path.join(os.getcwd(), filename)
@@ -429,6 +430,62 @@ user_sessions = {}
 CHECK_IN_STATUS = {}
 user_logs = {}
 activity_timeout = {}
+RUNTIME_STATE_LOCK = threading.RLock()
+
+def _runtime_json_default(value):
+    if isinstance(value, datetime):
+        return {"__type__": "datetime", "value": value.isoformat()}
+    if isinstance(value, time):
+        return {"__type__": "time", "value": value.isoformat()}
+    if isinstance(value, date):
+        return {"__type__": "date", "value": value.isoformat()}
+    return str(value)
+
+def _runtime_json_hook(value):
+    kind = value.get("__type__") if isinstance(value, dict) else None
+    if kind == "datetime":
+        return datetime.fromisoformat(value["value"])
+    if kind == "time":
+        return time.fromisoformat(value["value"])
+    if kind == "date":
+        return date.fromisoformat(value["value"])
+    return value
+
+def save_runtime_state():
+    """Persist in-progress shifts, breaks and per-shift activity counters."""
+    with RUNTIME_STATE_LOCK:
+        payload = {
+            "saved_at": now(),
+            "check_in_status": CHECK_IN_STATUS,
+            "user_activity": user_activity,
+            "user_sessions": user_sessions,
+            "activity_timeout": activity_timeout,
+        }
+        tmp = RUNTIME_STATE_FILE + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2, default=_runtime_json_default)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, RUNTIME_STATE_FILE)
+        except Exception as exc:
+            print(f"❌ Failed to persist runtime state: {exc}")
+
+def load_runtime_state():
+    """Restore active check-ins and breaks after a Railway restart."""
+    if not os.path.exists(RUNTIME_STATE_FILE):
+        print("ℹ️ No saved runtime state; starting with no active shifts")
+        return
+    try:
+        with open(RUNTIME_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f, object_hook=_runtime_json_hook)
+        CHECK_IN_STATUS.update({int(k): v for k, v in data.get("check_in_status", {}).items()})
+        user_activity.update({int(k): v for k, v in data.get("user_activity", {}).items()})
+        user_sessions.update({int(k): v for k, v in data.get("user_sessions", {}).items()})
+        activity_timeout.update({int(k): v for k, v in data.get("activity_timeout", {}).items()})
+        print(f"✅ Restored runtime state: {len(CHECK_IN_STATUS)} checked-in, {len(user_activity)} active activities")
+    except Exception as exc:
+        print(f"❌ Failed to restore runtime state: {exc}")
 
 # ===== Keyboard =====
 def main_keyboard():
@@ -608,6 +665,7 @@ def back(message):
         return
 
     act_data = user_activity.pop(uid)
+    save_runtime_state()
     start_dt = act_data["start_dt"]
     end_dt = now()
     
@@ -645,6 +703,7 @@ def check_out(uid, name):
         return
 
     checkin_info = CHECK_IN_STATUS.pop(uid)
+    save_runtime_state()
     in_time = checkin_info["time"]
     shift_info = checkin_info["shift"]
     logical_date = checkin_info["logical_date"]
@@ -684,23 +743,24 @@ def check_out(uid, name):
 
     # 5. Send checkout notification with monthly totals.
     msg = (
-        f"👤 {name}💸+{uid}【X-WALLET】\\n\\n"
-        f"✅ Checked out successfully\\n"
-        f"📅 Check-in time: {in_time.strftime('%Y-%m-%d %H:%M:%S')}\\n"
-        f"📅 Check-out time: {out_time.strftime('%Y-%m-%d %H:%M:%S')}\\n"
-        f"⏰ Work duration: {duration_str}\\n"
-        f"{status_msg}\\n\\n"
-        f"📊 Monthly Attendance Statistics\\n\\n"
-        f"⏰ Late: {monthly_late} times\\n"
-        f"🚪 Early Leave: {monthly_early} times\\n"
-        f"⚠️ TIMEOUT: {monthly_timeout} times\\n"
-        f"🏖 Leave: {monthly_leave_days} days\\n"
-        f"❌ Deducted Points: {monthly_points} Points\\n\\n"
-        f"📅 Statistics Period: {out_time.year}/{out_time.month}月\\n"
+        f"👤 {name}💸+{uid}【X-WALLET】\n\n"
+        f"✅ Checked out successfully\n"
+        f"📅 Check-in time: {in_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"📅 Check-out time: {out_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"⏰ Work duration: {duration_str}\n"
+        f"{status_msg}\n\n"
+        f"📊 Monthly Attendance Statistics\n\n"
+        f"⏰ Late: {monthly_late} times\n"
+        f"🚪 Early Leave: {monthly_early} times\n"
+        f"⚠️ TIMEOUT: {monthly_timeout} times\n"
+        f"🏖 Leave: {monthly_leave_days} days\n"
+        f"❌ Deducted Points: {monthly_points} Points\n\n"
+        f"📅 Statistics Period: {out_time.year}/{out_time.month}月\n"
         f"🛡️ X-WALLET Attendance System"
     )
 
-    user_sessions.pop(uid, None) 
+    user_sessions.pop(uid, None)
+    save_runtime_state()
     send_group(msg)
     safe_pm(uid, f"🏠 下班成功！\n工作时长：{duration_str}", reply_markup=main_keyboard())
 def safe_pm(uid, text, reply_markup=None):
@@ -708,6 +768,34 @@ def safe_pm(uid, text, reply_markup=None):
         bot.send_message(uid, text, reply_markup=reply_markup)
     except Exception as e:
         print(f"❌ 无法私聊用户 {uid}: {e}")
+
+def _send_activity_timeout(uid, name, act, start_dt):
+    current = user_activity.get(uid)
+    if not current or current.get("start_dt") != start_dt or activity_timeout.get(uid):
+        return
+    activity_timeout[uid] = True
+    save_runtime_state()
+    _increment_month_counter(uid, "timeout", event_type="timeout", event_at=now())
+    activity_name = ACTIVITY_LABELS.get(act, "Other")
+    timeout_msg = f'⏰ <a href="tg://user?id={uid}">{name}</a>💸+{uid} 【X-WALLET】 {activity_name} TIMEOUT ⚠️'
+    send_group(timeout_msg, parse_mode="HTML")
+    send_late_notice(timeout_msg, parse_mode="HTML")
+
+def schedule_activity_timeout(uid, name, act, start_dt):
+    limit_seconds = ACTIVITY_TIMES.get(act, 0) * 60
+    elapsed = max(0, (now() - start_dt).total_seconds())
+    remaining = max(0, limit_seconds - elapsed)
+    timer = threading.Timer(remaining, _send_activity_timeout, args=(uid, name, act, start_dt))
+    timer.daemon = True
+    timer.start()
+
+def restore_activity_timers():
+    for uid, data in list(user_activity.items()):
+        act = data.get("act")
+        start_dt = data.get("start_dt")
+        if act in ACTIVITY_TIMES and isinstance(start_dt, datetime):
+            # Name may not be stored in the runtime snapshot; use a safe ID label.
+            schedule_activity_timeout(uid, data.get("name") or str(uid), act, start_dt)
 
 # ===== Start Activity (开始活动) =====
 def start_activity(uid, name, act):
@@ -735,9 +823,11 @@ def start_activity(uid, name, act):
 
     user_activity[uid] = {
         "act": act,
-        "start_dt": start_dt
+        "start_dt": start_dt,
+        "name": name
     }
     activity_timeout[uid] = False
+    save_runtime_state()
 
     # Notify X-WALLET that this employee is on an approved break.
     push_xwallet_attendance("break", uid, break_type=ACTIVITY_LABELS.get(act, "Other"), event_at=start_dt)
@@ -756,16 +846,7 @@ def start_activity(uid, name, act):
 
     safe_pm(uid, f"✅ {activity_name} started")
 
-    # ===== 独立闭包内部定时器 =====
-    def countdown():
-        if uid not in user_activity or user_activity[uid]["start_dt"] != start_dt:
-            return
-        # 🟢【离座超时】两群同步发送 HTML @通知
-        timeout_msg = f"⏰ <a href=\"tg://user?id={uid}\">{name}</a>💸+{uid} 【Nexbit-Safe】 {activity_name} TIMEOUT ⚠️"
-        send_group(timeout_msg, parse_mode="HTML")
-        send_late_notice(timeout_msg, parse_mode="HTML")
-
-    threading.Timer(ACTIVITY_TIMES[act] * 60, countdown).start()
+    schedule_activity_timeout(uid, name, act, start_dt)
 
 # ===== Check In (上班) =====
 def _increment_month_counter(uid, field, amount=1, event_type=None, event_at=None):
@@ -825,6 +906,7 @@ def check_in(uid, name):
         "logical_date": logical_date,
         "shift": shift_info
     }
+    save_runtime_state()
 
     month_key = logical_date.strftime("%Y-%m")
     date_key = logical_date.strftime("%Y-%m-%d")
@@ -891,16 +973,54 @@ def handler(message):
     elif "Return" in txt: 
         back(message)
           
+def acquire_telegram_polling_lock(token, label):
+    """Prevent overlapping deployments sharing the same Railway Volume from polling one token."""
+    import fcntl
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+    lock_path = os.path.join(DATA_DIR, f".telegram-polling-{token_hash}.lock")
+    handle = open(lock_path, "w")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise RuntimeError(f"Another {label} process already owns this Telegram polling lock")
+    print(f"✅ Telegram polling lock acquired for {label}")
+    return handle
+
+def run_polling_with_recovery(bot_instance, label):
+    """Keep polling alive after transient Telegram/network errors."""
+    delay = 5
+    while True:
+        try:
+            bot_instance.infinity_polling(skip_pending=False, timeout=20, long_polling_timeout=20)
+            delay = 5
+        except Exception as exc:
+            message = str(exc)
+            if "409" in message or "Conflict" in message:
+                print(f"❌ Telegram polling conflict for {label}: another process is using getUpdates. "
+                      "Ensure only one Railway replica/service uses this token.")
+                time_module.sleep(30)
+            else:
+                print(f"⚠️ Telegram polling interrupted for {label}: {exc}; retrying in {delay}s")
+                time_module.sleep(delay)
+                delay = min(delay * 2, 60)
+
 # ===== Run =====
 if __name__ == "__main__":
     load_attendance()
     load_registered_users()
     load_discipline()
+    load_runtime_state()
+    restore_activity_timers()
 
-    # Start a second poller only when the late-group bot uses a different token.
+    # Acquire one shared-volume lock per Telegram token before starting polling.
+    # This prevents overlapping Railway deployments on the same Volume from issuing getUpdates twice.
+    main_poll_lock = acquire_telegram_polling_lock(BOT_TOKEN, "main bot")
     if late_bot and late_bot is not bot:
+        late_poll_lock = acquire_telegram_polling_lock(LATE_BOT_TOKEN, "late-group bot")
         threading.Thread(
-            target=lambda: late_bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20),
+            target=run_polling_with_recovery,
+            args=(late_bot, "late-group bot"),
             daemon=True,
             name="late-group-discipline-poller"
         ).start()
@@ -919,8 +1039,4 @@ if __name__ == "__main__":
 
     print(f"🤖 Bot started (persistent JSON storage: {DATA_DIR})")
 
-    bot.infinity_polling(
-        skip_pending=True,
-        timeout=20,
-        long_polling_timeout=20
-    )
+    run_polling_with_recovery(bot, "main bot")

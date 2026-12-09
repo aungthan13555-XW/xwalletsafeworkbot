@@ -76,3 +76,22 @@ Classification:
 - points: message contains a deduction phrase such as "Deduct 1 point".
 Leave days are counted once per employee per calendar day. Unrecognized wording
 is not guessed as leave, to avoid recording an ordinary missed-check-in as leave.
+
+
+Railway restart recovery and Telegram polling protection
+-------------------------------------------------------
+- Set DATA_DIR to the actual Volume mount path. The supplied deployment uses
+  /app/data only when that is the Mount Path shown in Railway.
+- runtime_state.json is written inside DATA_DIR and stores in-progress check-ins,
+  active breaks, and per-shift activity counters. It is atomically replaced.
+- After restart, active check-ins and break timers are restored. Elapsed break
+  time is calculated from the original start timestamp; it is not reset.
+- A shared-volume lock file prevents overlapping deployments using the same
+  volume from polling the same Telegram bot token concurrently.
+- Keep the Railway service at one replica. Stop any older service/deployment
+  that uses the same BOT_TOKEN or LATE_BOT_TOKEN. A Telegram 409 Conflict means
+  another process is still calling getUpdates with that token; application
+  retry logic cannot make two independent pollers safe.
+- Polling retries transient network/API errors with backoff. 409 conflicts are
+  logged and retried more slowly while the duplicate poller is removed.
+- Keep the Volume attached to this same service and do not delete runtime_state.json.
