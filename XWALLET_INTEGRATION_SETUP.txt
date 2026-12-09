@@ -37,3 +37,42 @@ Bot A still works normally; the push failure is logged in Railway logs.
 Endpoint:
 POST /api/integrations/attendance/events
 Header: X-Attendance-Secret
+
+
+Monthly discipline statistics (late / timeout / leave / points / early leave)
+----------------------------------------------------------------------------
+The bot stores monthly discipline totals and an append-only event history in
+`discipline_stats.json`. It also keeps attendance.json and registered_users.json.
+
+Railway Volume persistence:
+- Set DATA_DIR to the exact mount path shown in the Railway Volume settings
+  (for example /data only if your volume is actually mounted at /data).
+- Keep the volume attached to this same worker service.
+- If DATA_DIR is set and the old JSON files are in the app working directory,
+  the bot copies attendance.json and registered_users.json into DATA_DIR once
+  when the destination files do not already exist.
+- Do not point DATA_DIR at a temporary directory.
+
+The monthly view changes automatically at 00:00 Yangon time on the first day
+of each month. Previous months and the detailed event history are retained.
+Use /monthly_stats in the late/discipline group to display the current month.
+
+The late-group bot must be allowed to read group messages:
+- Add the bot to the configured LATE_GROUP_ID group.
+- Make it an administrator or disable BotFather privacy mode if you need it
+  to read ordinary group messages.
+- Telegram does not send messages authored by unrelated bots to another bot.
+  Alerts sent by this project through LATE_BOT_TOKEN are recorded directly.
+  If a different bot posts the leave-approval or discipline alert, that source
+  bot must send the event to this bot or to the X-WALLET integration; otherwise
+  Telegram prevents this bot from observing that other bot's message.
+
+Classification:
+- late: message contains "late" or "迟到"
+- timeout: message contains "TIMEOUT" or "超时"
+- early leave: message contains "Early Leave", "提前下班", or "早退"
+- leave day: message explicitly contains "请假", "leave approved",
+  "approved leave", "day off approved", or "leave: approved"
+- points: message contains a deduction phrase such as "Deduct 1 point".
+Leave days are counted once per employee per calendar day. Unrecognized wording
+is not guessed as leave, to avoid recording an ordinary missed-check-in as leave.
