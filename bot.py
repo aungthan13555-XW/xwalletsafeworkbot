@@ -275,7 +275,7 @@ def _attendance_push_worker():
             attendance_event_queue.task_done()
 
 def push_xwallet_attendance(action, uid, break_type="Other", event_at=None):
-    """Queue a break/return event; never calls Telegram getUpdates or blocks Bot A handlers."""
+    """Queue an attendance event; never calls Telegram getUpdates or blocks Bot A handlers."""
     if not XWALLET_ATTENDANCE_URL or not ATTENDANCE_INGEST_SECRET:
         return
     payload = {
@@ -337,7 +337,7 @@ def ordinal(n):
 # ===== 用户配置 =====
 HR_USERS = {6917597442,8976501178,8163895281,5894768140}
 FINDING_USERS = {}
-CUSTOM_NIGHT_USERS = {7019129316,8018330760,1611851269,1615391726,9299038160,8618054149,8992737253}
+CUSTOM_NIGHT_USERS = {8766878959,9264236793,7019129316,8018330760,8786078949,8309550044,6817320409,1611851269,587512126,7663079022}
 
 # ===== Memory =====
 user_activity = {}
@@ -790,6 +790,7 @@ def check_out(uid, name):
     shift_info = checkin_info["shift"]
     logical_date = checkin_info["logical_date"]
     out_time = now()
+    push_xwallet_attendance("checkout", uid, event_at=out_time)
     
     # 1. 动态计算班次结束时间
     shift_end_dt = datetime.combine(logical_date, shift_info["end"], tzinfo=LOCAL_TZ)
@@ -940,6 +941,7 @@ def check_in(uid, name):
         "logical_date": logical_date,
         "shift": shift_info
     }
+    push_xwallet_attendance("checkin", uid, event_at=now_dt)
 
     month_key = logical_date.strftime("%Y-%m")
     date_key = logical_date.strftime("%Y-%m-%d")
