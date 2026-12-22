@@ -1,4 +1,5 @@
 import json
+import html
 import os
 import re
 import fcntl
@@ -740,12 +741,14 @@ def start(message):
     else:
         status_line = "🔴 未上班"
 
+    clickable_name = html.escape(message.from_user.first_name or "Employee")
     panel_msg = (
+        f'👤 <a href="tg://user?id={uid}">{clickable_name}</a> (ID: <code>{uid}</code>)\n' 
         f"✅ 已注册\n"
         f"{status_line}\n\n"
         f"{stats_text(uid)}"
     )
-    bot.send_message(message.chat.id, panel_msg, reply_markup=main_keyboard())
+    bot.send_message(message.chat.id, panel_msg, parse_mode="HTML", reply_markup=main_keyboard())
 
 @bot.message_handler(commands=["attendance"])
 def attendance_report(message):
@@ -775,7 +778,7 @@ def back(message):
     s = user_sessions.get(uid, {})
 
     msg = (
-        f"👤 {name} (ID: {uid})\n"
+        f'👤 <a href="tg://user?id={uid}">{html.escape(name or "Employee")}</a> (ID: <code>{uid}</code>)\n' 
         f"🍽 {s.get('Eating',0)} / {MAX_TIMES['Eating']}  "
         f"💧 {s.get('ToiletSmall',0)} / {MAX_TIMES['ToiletSmall']}  "
         f"🚽 {s.get('ToiletLarge',0)} / {MAX_TIMES['ToiletLarge']}  "
@@ -790,7 +793,7 @@ def back(message):
 
     # Notify the separate X-WALLET backend that the employee returned.
     push_xwallet_attendance("return", uid, break_type=ACTIVITY_LABELS.get(act_data["act"], "Other"), event_at=end_dt)
-    send_group(msg)
+    send_group(msg, parse_mode="HTML")
     safe_pm(uid, f"✅ 已回座，耗时 {duration_str}", reply_markup=main_keyboard())
 
 def check_out(uid, name):
@@ -853,7 +856,7 @@ def check_out(uid, name):
     # 4. Monthly discipline summary.
     monthly = get_monthly_discipline(uid, out_time)
     msg = (
-        f"👤 {name}💸+{uid}【X-WALLET】\n\n"
+        f'👤 <a href="tg://user?id={uid}">{html.escape(name or "Employee")}</a> (ID: <code>{uid}</code>) 💸+{uid}【X-WALLET】\n\n' 
         f"✅ Checked out successfully\n"
         f"📅 Check-in time: {in_time.strftime('%Y-%m-%d %I:%M:%S %p')}\n"
         f"📅 Check-out time: {out_time.strftime('%Y-%m-%d %I:%M:%S %p')}\n"
@@ -872,7 +875,7 @@ def check_out(uid, name):
 
     user_sessions.pop(uid, None)
     save_runtime_state()
-    send_group(msg)
+    send_group(msg, parse_mode="HTML")
     safe_pm(uid, f"🏠 下班成功！\n工作时长：{duration_str}", reply_markup=main_keyboard())
 def safe_pm(uid, text, reply_markup=None):
     try:
@@ -915,7 +918,7 @@ def start_activity(uid, name, act):
     # Notify X-WALLET that this employee is on an approved break.
     push_xwallet_attendance("break", uid, break_type=ACTIVITY_LABELS.get(act, "Other"), event_at=start_dt)
 
-    display_name = f"{uid}+{name}"
+    display_name = f'<a href="tg://user?id={uid}">{html.escape(name or "Employee")}</a> (ID: {uid})' 
     activity_name = ACTIVITY_LABELS[act]
 
     send_group(
@@ -924,7 +927,8 @@ def start_activity(uid, name, act):
         f"✅ Activity: {activity_name}\n"
         f"⚠️ This is your {ordinal(user_sessions[uid][act])} {activity_name}, "
         f"remaining {MAX_TIMES[act]-user_sessions[uid][act]} times this shift\n\n"
-        f"👇 Please click [Return] after finishing the activity"
+        f"👇 Please click [Return] after finishing the activity",
+        parse_mode="HTML"
     )
 
     safe_pm(uid, f"✅ {activity_name} started")
@@ -985,10 +989,11 @@ def check_in(uid, name):
             }
         )
 
-    msg = f"👤 {name} (ID: {uid})\n✅ {name} checked in at {now_dt.strftime('%I:%M:%S %p')}"
+    safe_name = html.escape(name or "Employee")
+    msg = f'👤 <a href="tg://user?id={uid}">{safe_name}</a> (ID: <code>{uid}</code>)\n✅ {safe_name} checked in at {now_dt.strftime("%I:%M:%S %p")}' 
     if late_seconds > 0:
         msg += f" ⚠️ Late {late_duration}"
-    send_group(msg)
+    send_group(msg, parse_mode="HTML")
 
     # 🟢【迟到】异常通知群 @提及
     if late_minutes > 0:
