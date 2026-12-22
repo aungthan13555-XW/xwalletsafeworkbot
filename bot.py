@@ -321,7 +321,7 @@ bot = telebot.TeleBot(BOT_TOKEN)
 # ===== Config =====
 ACTIVITY_TIMES = {
     "Eating": 30,
-    "ToiletLarge": 15,
+    "ToiletLarge": 20,
     "ToiletSmall": 10,
     "Smoking": 10,
     "Other": 15,
@@ -497,11 +497,11 @@ def stats_text(uid):
     s = user_sessions[uid]
     return (
         f"👤 User ID: {uid}\n\n"
-        f"🍽 Eat: {s['Eating']} / {MAX_TIMES['Eating']} TIME\n"
-        f"💧 Pee: {s['ToiletSmall']} / {MAX_TIMES['ToiletSmall']} TIME\n"
-        f"🚽 Toilet: {s['ToiletLarge']} / {MAX_TIMES['ToiletLarge']} TIME\n"
-        f"🚬 Smoking: {s['Smoking']} / {MAX_TIMES['Smoking']} TIME\n"
-        f"📝 Other: {s['Other']} / {MAX_TIMES['Other']} TIME"
+        f"🍽 Eat: {s['Eating']} / {MAX_TIMES['Eating']} TIME (1Time-{ACTIVITY_TIMES['Eating']}Min)\n"
+        f"💧 Pee: {s['ToiletSmall']} / {MAX_TIMES['ToiletSmall']} TIME (1Time-{ACTIVITY_TIMES['ToiletSmall']}Min)\n"
+        f"🚽 Toilet: {s['ToiletLarge']} / {MAX_TIMES['ToiletLarge']} TIME (1Time-{ACTIVITY_TIMES['ToiletLarge']}Min)\n"
+        f"🚬 Smoking: {s['Smoking']} / {MAX_TIMES['Smoking']} TIME (1Time-{ACTIVITY_TIMES['Smoking']}Min)\n"
+        f"📝 Other: {s['Other']} / {MAX_TIMES['Other']} TIME (1Time-{ACTIVITY_TIMES['Other']}Min)"
     )
 
 def get_attendance_summary(uid):
@@ -785,11 +785,23 @@ def check_out(uid, name):
     shift_end_dt = datetime.combine(logical_date, shift_info["end"], tzinfo=LOCAL_TZ)
     if shift_info.get("cross_day"):
         shift_end_dt += timedelta(days=1)
-    
-    # 2. 计算时长
+    shift_start_dt = datetime.combine(logical_date, shift_info["start"], tzinfo=LOCAL_TZ)
+
+    # Overtime includes only time before scheduled start and after scheduled end.
+    overtime_before = max(0.0, (shift_start_dt - in_time).total_seconds())
+    overtime_after = max(0.0, (out_time - shift_end_dt).total_seconds())
+    overtime_seconds = int(overtime_before + overtime_after)
+    overtime_str = (
+        f"{overtime_seconds // 3600}h "
+        f"{(overtime_seconds % 3600) // 60}m "
+        f"{overtime_seconds % 60}s"
+    )
+
+    # Calculate actual elapsed work duration.
     diff = out_time - in_time
-    duration_str = f"{int(diff.total_seconds() // 3600)}h {int((diff.seconds % 3600) // 60)}m {diff.seconds % 60}s"
-    
+    duration_seconds = int(diff.total_seconds())
+    duration_str = f"{duration_seconds // 3600}h {(duration_seconds % 3600) // 60}m {duration_seconds % 60}s"
+
     status_msg = "✅ On time"
     
     # 3. 判定早退 (凌晨 00:00 - 02:00 豁免)
@@ -815,6 +827,7 @@ def check_out(uid, name):
         f"📅 Check-in time: {in_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
         f"📅 Check-out time: {out_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
         f"⏰ Work duration: {duration_str}\n"
+        f"⏳ Overtime: {overtime_str}\n"
         f"{status_msg}\n\n"
         f"📊 Monthly Attendance Statistics\n\n"
         f"⏰ Late: {monthly.get('late', 0)} times\n"
