@@ -997,8 +997,12 @@ def check_in(uid, name):
 
     # 🟢【迟到】异常通知群 @提及
     if late_minutes > 0:
-        shift_name = f"{shift_info['shift']}".lower() # 获取班次名 (morning / night)
-        late_group_msg = f"👤 <a href=\"tg://user?id={uid}\">{name}</a>💸+{uid}{shift_name} ⚠️ late {late_duration}"
+        shift_name = f"{shift_info['shift']}".capitalize()
+        late_group_msg = (
+            f"👤 <a href=\"tg://user?id={uid}\">{safe_name}</a>💸+{uid}\\n"
+            f"📅 {now_dt.strftime('%Y/%m/%d %H:%M:%S')}\\n"
+            f"🌙 {shift_name} ⚠️ Late {late_duration}"
+        )
         send_late_notice(late_group_msg, parse_mode="HTML")
 
     save_attendance()
