@@ -224,59 +224,75 @@ def _leave_approved_for_date(uid, date_value):
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 GROUP_CHAT_ID = int(os.getenv("GROUP_CHAT_ID")) if os.getenv("GROUP_CHAT_ID") else None
 
-# ===== X-WALLET attendance event push (separate Railway service; no Telegram polling) =====
-# Set XWALLET_ATTENDANCE_URL to the X-WALLET Railway base URL, for example:
-# https://your-xwallet-service.up.railway.app
-# Set ATTENDANCE_INGEST_SECRET to the same secret configured in X-WALLET Railway.
-XWALLET_ATTENDANCE_URL = (os.getenv("XWALLET_ATTENDANCE_URL") or "").rstrip("/")
-ATTENDANCE_INGEST_SECRET = os.getenv("ATTENDANCE_INGEST_SECRET") or ""
+# ===== Dual attendance event push: X-Wallet Chat Server + SaveForward =====
+# Each destination has its own URL and shared secret. Never reuse one destination's secret.
+XWALLET_CHAT_ATTENDANCE_URL = (os.getenv("XWALLET_CHAT_ATTENDANCE_URL") or "").rstrip("/")
+XWALLET_CHAT_ATTENDANCE_SECRET = os.getenv("XWALLET_CHAT_ATTENDANCE_SECRET") or ""
+SAVEFORWARD_ATTENDANCE_URL = (os.getenv("SAVEFORWARD_ATTENDANCE_URL") or "").rstrip("/")
+SAVEFORWARD_ATTENDANCE_SECRET = os.getenv("SAVEFORWARD_ATTENDANCE_SECRET") or ""
 attendance_event_queue = queue.Queue()
 
+def _post_attendance_event(base_url, secret, payload, destination):
+    if not base_url or not secret:
+        print(f"ℹ️ {destination} attendance push is not configured; skipping this destination.")
+        return False
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        base_url + "/api/integrations/attendance/events",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Attendance-Secret": secret,
+        },
+        method="POST",
+    )
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                response_body = response.read(2048).decode("utf-8", errors="replace")
+                if 200 <= response.status < 300:
+                    print(f"✅ {destination} attendance event pushed: {payload.get('action')} user={payload.get('telegram_user_id')}")
+                    return True
+                print(f"⚠️ {destination} attendance push returned HTTP {response.status}: {response_body}")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(2048).decode("utf-8", errors="replace")
+            print(f"⚠️ {destination} attendance push HTTP {exc.code}: {detail}")
+            if 400 <= exc.code < 500 and exc.code not in (408, 429):
+                break
+        except Exception as exc:
+            print(f"⚠️ {destination} attendance push attempt {attempt + 1}/3 failed: {exc}")
+        if attempt < 2:
+            time_module.sleep(1.5 * (attempt + 1))
+    print(f"❌ {destination} attendance event was not delivered after retries: {payload.get('event_id')}")
+    return False
+
 def _attendance_push_worker():
-    """Send queued events serially so break/return events cannot overtake each other."""
+    """Send each event to both independent servers, preserving event order."""
     while True:
         payload = attendance_event_queue.get()
         try:
-            if not XWALLET_ATTENDANCE_URL or not ATTENDANCE_INGEST_SECRET:
-                print("ℹ️ X-WALLET attendance push is not configured; Bot A continues normally.")
-                continue
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            request = urllib.request.Request(
-                XWALLET_ATTENDANCE_URL + "/api/integrations/attendance/events",
-                data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Attendance-Secret": ATTENDANCE_INGEST_SECRET,
-                },
-                method="POST",
+            # Failure at one destination never prevents delivery to the other.
+            _post_attendance_event(
+                XWALLET_CHAT_ATTENDANCE_URL,
+                XWALLET_CHAT_ATTENDANCE_SECRET,
+                payload,
+                "X-Wallet Chat Server",
             )
-            delivered = False
-            for attempt in range(3):
-                try:
-                    with urllib.request.urlopen(request, timeout=8) as response:
-                        response_body = response.read(2048).decode("utf-8", errors="replace")
-                        if 200 <= response.status < 300:
-                            delivered = True
-                            print(f"✅ X-WALLET attendance event pushed: {payload.get('action')} user={payload.get('telegram_user_id')}")
-                            break
-                        print(f"⚠️ X-WALLET attendance push returned HTTP {response.status}: {response_body}")
-                except urllib.error.HTTPError as exc:
-                    detail = exc.read(2048).decode("utf-8", errors="replace")
-                    print(f"⚠️ X-WALLET attendance push HTTP {exc.code}: {detail}")
-                    if 400 <= exc.code < 500 and exc.code not in (408, 429):
-                        break
-                except Exception as exc:
-                    print(f"⚠️ X-WALLET attendance push attempt {attempt + 1}/3 failed: {exc}")
-                if attempt < 2:
-                    time_module.sleep(1.5 * (attempt + 1))
-            if not delivered:
-                print(f"❌ Attendance event was not delivered after retries: {payload.get('event_id')}")
+            _post_attendance_event(
+                SAVEFORWARD_ATTENDANCE_URL,
+                SAVEFORWARD_ATTENDANCE_SECRET,
+                payload,
+                "SaveForward",
+            )
         finally:
             attendance_event_queue.task_done()
 
 def push_xwallet_attendance(action, uid, break_type="Other", event_at=None, employee_name=None):
-    """Queue an attendance event; never calls Telegram getUpdates or blocks Bot A handlers."""
-    if not XWALLET_ATTENDANCE_URL or not ATTENDANCE_INGEST_SECRET:
+    """Queue one attendance event for both servers; does not use Telegram getUpdates."""
+    if not (
+        (XWALLET_CHAT_ATTENDANCE_URL and XWALLET_CHAT_ATTENDANCE_SECRET) or
+        (SAVEFORWARD_ATTENDANCE_URL and SAVEFORWARD_ATTENDANCE_SECRET)
+    ):
         return
     payload = {
         "action": action,
@@ -290,7 +306,8 @@ def push_xwallet_attendance(action, uid, break_type="Other", event_at=None, empl
     try:
         attendance_event_queue.put_nowait(payload)
     except Exception as exc:
-        print(f"⚠️ Could not queue X-WALLET attendance event: {exc}")
+        print(f"⚠️ Could not queue attendance event: {exc}")
+
 
 def _parse_id_env(*names):
     """Read Telegram IDs from Railway variables (comma/semicolon/space separated)."""

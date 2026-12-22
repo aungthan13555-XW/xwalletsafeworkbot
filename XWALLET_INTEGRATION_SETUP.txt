@@ -1,134 +1,46 @@
-X-WALLET Attendance Push Integration for Bot A
+Dual Attendance Push Configuration
+==================================
 
-This update preserves the existing Bot A Telegram polling process. It does NOT create
-another Telegram bot instance and does NOT call getUpdates for the attendance bot.
-Bot A continues to use BOT_TOKEN and its existing GROUP_CHAT_ID.
+The X-Wallet Work Bot sends each attendance event independently to BOTH:
+1. X-Wallet Chat Server
+2. SaveForward
 
-Add these Railway variables to the EXISTING Bot A service:
-- XWALLET_ATTENDANCE_URL=https://YOUR-XWALLET-RAILWAY-DOMAIN
-- ATTENDANCE_INGEST_SECRET=the exact same secret used by the X-WALLET service
+Add these four service variables to the xwalletsafeworkbot Railway service:
 
-Keep all existing Bot A variables unchanged:
-- BOT_TOKEN
-- GROUP_CHAT_ID
-- ADMIN_ID (if used)
-- LATE_BOT_TOKEN / LATE_GROUP_ID (if used)
+XWALLET_CHAT_ATTENDANCE_URL=https://xwalletserver-production.up.railway.app
+XWALLET_CHAT_ATTENDANCE_SECRET=<the original secret configured on X-Wallet Chat Server>
 
-In the X-WALLET Railway service:
-- ATTENDANCE_INGEST_SECRET must match Bot A exactly.
-- In X-WALLET Admin > Telegram employee attendance/check-in configuration,
-  enable the integration and set Group Chat ID to the same GROUP_CHAT_ID used by Bot A.
-- Map each employee's Telegram User ID to the corresponding X-WALLET employee account.
+SAVEFORWARD_ATTENDANCE_URL=https://saveforward-production-311543cd.up.railway.app
+SAVEFORWARD_ATTENDANCE_SECRET=<a NEW secret shared only with SaveForward>
 
-Important Group Chat ID requirement:
-- The Bot A Railway variable GROUP_CHAT_ID and the X-WALLET Admin attendance Group Chat ID must be exactly the same numeric group ID.
-- Bot A includes that ID in every signed event; X-WALLET rejects events from any other group ID to prevent false attendance records.
-- The employee Telegram User ID must also be mapped to the correct active X-WALLET employee.
+On the X-Wallet Chat Server, keep its existing server-side ATTENDANCE_INGEST_SECRET unchanged.
+Its value must match XWALLET_CHAT_ATTENDANCE_SECRET in xwalletsafeworkbot.
 
-Events sent:
-- break: when a valid employee presses Eat / Smoking / Pee / Toilet / Other
-- return: when the same employee presses Return
-- Each event has a unique event_id and Bot A retries temporary delivery failures up to three times.
+On SaveForward, keep its server-side ATTENDANCE_INGEST_SECRET.
+Its value must match SAVEFORWARD_ATTENDANCE_SECRET in xwalletsafeworkbot.
 
-The HTTP events are queued and sent by one background worker in order. Bot A's
-Telegram polling remains unchanged. If the X-WALLET service is temporarily unavailable,
-Bot A still works normally; the push failure is logged in Railway logs.
+Do not create duplicate variables with the same name in one Railway service.
+Do not overwrite either server's secret with the other server's secret.
 
-Endpoint:
+Keep all existing X-Wallet Work Bot variables unchanged, including BOT_TOKEN,
+GROUP_CHAT_ID, ADMIN_IDS, HR_IDS, LATE_BOT_TOKEN, LATE_GROUP_ID, TIMEZONE,
+DATA_DIR, and any other existing settings.
+
+SaveForward variables:
+ATTENDANCE_GROUP_ID=-1003303517728
+ATTENDANCE_INGEST_SECRET=<same SaveForward-only secret>
+DATA_FILE=/data/data.json
+Attach its Railway Volume at /data.
+
+The X-Wallet Work Bot continues to use its existing Telegram BOT_TOKEN and polling.
+No Telegram webhook or second polling loop is added. Each event is sent by HTTPS
+to both configured servers, with separate authentication headers and independent
+retry handling. Failure to deliver to one destination does not prevent the other
+destination from receiving the event.
+
+Endpoint on both servers:
 POST /api/integrations/attendance/events
 Header: X-Attendance-Secret
 
-
-Monthly discipline statistics additions
-----------------------------------------
-Set DATA_DIR to the Railway Volume Mount Path. For this deployment, if the
-Volume Mount Path is /app/data, set DATA_DIR=/app/data. Existing attendance.json
-and registered_users.json files are copied into DATA_DIR only if the target
-files do not already exist. Do not delete the Volume.
-
-The bot creates discipline_stats.json in DATA_DIR. It stores monthly totals and
-permanent event history. A new month starts automatically when Yangon local
-calendar month changes; previous month data is not deleted.
-
-Checkout messages now include:
-- Late
-- Early Leave
-- TIMEOUT
-- Leave (approved leave days)
-- Deducted Points
-- Statistics Period: YYYY/M月
-
-Admin commands (ADMIN_ID must match the administrator's Telegram numeric ID):
-- /leaveapproved <telegram_user_id> one [YYYY-MM-DD] [reason]
-  Records one approved leave day. If the date is omitted, Yangon today is used.
-  That employee is excluded from the existing missed-check-in alert for that date.
-- /deduct <telegram_user_id> <points> [reason]
-  Records the number of deducted points.
-- /monthly_stats
-  Shows this month's totals.
-
-Important limitation for approval messages from another Telegram bot:
-Telegram bots do not receive messages sent by other bots through the Bot API.
-Therefore this attendance bot cannot automatically read the X-Wallet Rest-Bot's
-"Leave approved" message from the group. To record an approval automatically,
-the Rest-Bot must be modified to call an integration endpoint or send a supported
-server-to-server event. Until that integration exists, an administrator must run
-/leaveapproved in the group for the attendance bot to record the approved leave.
-
-
-Railway restart recovery (added in this version)
-------------------------------------------------
-- Keep the Railway Volume attached to this same Bot service.
-- Set DATA_DIR to the exact Volume Mount Path. For the supplied deployment:
-  DATA_DIR=/app/data.
-- The bot writes runtime_state.json into DATA_DIR. It contains only active
-  check-in state, active activity state, per-shift activity counters, and
-  activity timeout flags. It is written atomically after state transitions.
-- On startup the bot restores active check-ins, current activities and the
-  original activity start times. Activity timeout timers resume from the
-  original start time; a restart does not grant a fresh break allowance.
-- Keep this Railway service at one replica. Do not run another service, local
-  process, or host using the same BOT_TOKEN. A per-Volume OS lock prevents
-  overlapping processes that share this mounted Volume from polling together.
-  It cannot coordinate a duplicate process using a different Volume.
-- LATE_BOT_TOKEN is used only to SEND notices to LATE_GROUP_ID in this code;
-  it does not start a second Telegram polling loop.
-- If Telegram returns 409 Conflict, another process outside this Volume lock
-  is still calling getUpdates with BOT_TOKEN. Stop that duplicate process;
-  repeated retries cannot make concurrent polling safe.
-- The first deployment of this recovery version cannot reconstruct a shift
-  that was active only in the old process memory before runtime_state.json
-  existed. Deploy at a shift boundary if possible. After the first successful
-  Check In / activity action, subsequent restarts can restore the saved state.
-
-
-SaveForward No-Effective overtime integration
-----------------------------------------------
-For the SaveForward service, configure:
-- ATTENDANCE_GROUP_ID=-1003303517728
-- ATTENDANCE_INGEST_SECRET=<same shared secret configured on this attendance bot>
-- DATA_FILE=/data/data.json
-- Attach the SaveForward Railway Volume at /data.
-
-For this X-Wallet Work Bot service, configure:
-- XWALLET_ATTENDANCE_URL=https://saveforward-production-311543cd.up.railway.app
-- ATTENDANCE_INGEST_SECRET=<same shared secret as SaveForward>
-- GROUP_CHAT_ID=-1003303517728 (the group where this bot posts checkout messages)
-- DATA_DIR=/app/data (or the exact mount path of this bot's own Railway Volume)
-
-When an employee checks out, this bot sends a signed-by-shared-secret server-to-server
-event including the employee Telegram User ID, display name, attendance group ID,
-checkout timestamp, and unique event ID. SaveForward matches by Telegram User ID,
-not by display name, to prevent accidental wrong-person mentions.
-
-SaveForward creates the daily No Effective list at 09:30 Yangon time by checking
-for valid, non-cancelled forwards from the previous day 20:30 through today 09:30.
-It stores 30-minute overtime tasks in its /data/data.json Volume. A checkout event
-between 09:30 and 10:00 for an employee with a pending task immediately triggers
-a mention in ATTENDANCE_GROUP_ID. A checkout at or after 10:00 completes the task
-without an early-checkout warning.
-
-Add SaveForward Bot to the attendance group and allow it to send messages. It does
-not need administrator rights unless the group restricts ordinary members from
-sending messages. It does not need to read the other bot's messages; the attendance
-bot pushes the checkout event directly to SaveForward's authenticated HTTP endpoint.
+Events include action, Telegram User ID, employee display name, attendance group ID,
+Yangon event timestamp, and a unique event ID.
