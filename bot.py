@@ -775,7 +775,7 @@ def back(message):
     s = user_sessions.get(uid, {})
 
     msg = (
-        f"👤 {name}\n"
+        f"👤 {name} (ID: {uid})\n"
         f"🍽 {s.get('Eating',0)} / {MAX_TIMES['Eating']}  "
         f"💧 {s.get('ToiletSmall',0)} / {MAX_TIMES['ToiletSmall']}  "
         f"🚽 {s.get('ToiletLarge',0)} / {MAX_TIMES['ToiletLarge']}  "
@@ -985,7 +985,7 @@ def check_in(uid, name):
             }
         )
 
-    msg = f"✅ {name} checked in at {now_dt.strftime('%I:%M:%S %p')}"
+    msg = f"👤 {name} (ID: {uid})\n✅ {name} checked in at {now_dt.strftime('%I:%M:%S %p')}"
     if late_seconds > 0:
         msg += f" ⚠️ Late {late_duration}"
     send_group(msg)
