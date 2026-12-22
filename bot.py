@@ -711,7 +711,7 @@ def start(message):
         save_registered_users()
 
     if uid in CHECK_IN_STATUS:
-        status_line = f"🟢 已上班：{CHECK_IN_STATUS[uid]['time'].strftime('%H:%M:%S')}"
+        status_line = f"🟢 已上班：{CHECK_IN_STATUS[uid]['time'].strftime('%I:%M:%S %p')}"
     else:
         status_line = "🔴 未上班"
 
@@ -758,8 +758,8 @@ def back(message):
         f"📝 {s.get('Other',0)} / {MAX_TIMES['Other']}\n\n"
         f"↩️ Returned\n"
         f"{act_data['act']}\n"
-        f"Start: {start_dt.strftime('%H:%M:%S')}\n"
-        f"End: {end_dt.strftime('%H:%M:%S')}\n"
+        f"Start: {start_dt.strftime('%I:%M:%S %p')}\n"
+        f"End: {end_dt.strftime('%I:%M:%S %p')}\n"
         f"Duration: {duration_str}{warning}"
     )
 
@@ -824,8 +824,8 @@ def check_out(uid, name):
     msg = (
         f"👤 {name}💸+{uid}【X-WALLET】\n\n"
         f"✅ Checked out successfully\n"
-        f"📅 Check-in time: {in_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-        f"📅 Check-out time: {out_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"📅 Check-in time: {in_time.strftime('%Y-%m-%d %I:%M:%S %p')}\n"
+        f"📅 Check-out time: {out_time.strftime('%Y-%m-%d %I:%M:%S %p')}\n"
         f"⏰ Work duration: {duration_str}\n"
         f"⏳ Overtime: {overtime_str}\n"
         f"{status_msg}\n\n"
@@ -884,12 +884,12 @@ def start_activity(uid, name, act):
     # Notify X-WALLET that this employee is on an approved break.
     push_xwallet_attendance("break", uid, break_type=ACTIVITY_LABELS.get(act, "Other"), event_at=start_dt)
 
-    display_name = f"{uid}+{name} 【Nexbit-Safe】"
+    display_name = f"{uid}+{name}"
     activity_name = ACTIVITY_LABELS[act]
 
     send_group(
         f"👤 {display_name}\n"
-        f"📅 Time: {start_dt.strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"📅 Time: {start_dt.strftime('%Y-%m-%d %I:%M:%S %p')}\n"
         f"✅ Activity: {activity_name}\n"
         f"⚠️ This is your {ordinal(user_sessions[uid][act])} {activity_name}, "
         f"remaining {MAX_TIMES[act]-user_sessions[uid][act]} times this shift\n\n"
@@ -949,7 +949,7 @@ def check_in(uid, name):
             details={"late_minutes": late_minutes, "shift": shift_info.get("shift")}
         )
 
-    msg = f"✅ {name} checked in at {now_dt.strftime('%H:%M:%S')}"
+    msg = f"✅ {name} checked in at {now_dt.strftime('%I:%M:%S %p')}"
     if late_minutes > 0:
         msg += f" ⚠️ Late {late_minutes} min"
     send_group(msg)
@@ -964,7 +964,7 @@ def check_in(uid, name):
     save_runtime_state()
 
     bot_checkin_pm = (
-        f"✅ 已上班 {name} checked in at {now_dt.strftime('%H:%M:%S')}\n"
+        f"✅ 已上班 {name} checked in at {now_dt.strftime('%I:%M:%S %p')}\n"
         f"👔 班次：{shift_info['role']} {shift_info['shift']}\n"
         f"⏰ 迟到：{late_minutes} 分钟"
     )
