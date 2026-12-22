@@ -850,7 +850,12 @@ def check_out(uid, name):
                     "early_leave_duration": early_leave_duration
                 }
             )
-            late_group_out_msg = f"👤 <a href=\"tg://user?id={uid}\">{name}</a>💸+{uid} 提前下班 ⚠️ Early Leave: {early_leave_duration}"
+            safe_leave_name = html.escape(name or "Employee")
+            late_group_out_msg = (
+                f'👤 <a href="tg://user?id={uid}">{safe_leave_name}</a> 💸+{uid}\n'
+                f'📅 {out_time.strftime("%Y/%m/%d %H:%M:%S")}\n'
+                f'🌙 {str(shift_info.get("shift", "Night")).capitalize()} ⚠️ Early Leave: {early_leave_duration}'
+            )
             send_late_notice(late_group_out_msg, parse_mode="HTML")
 
     # 4. Monthly discipline summary.
@@ -999,9 +1004,9 @@ def check_in(uid, name):
     if late_minutes > 0:
         shift_name = f"{shift_info['shift']}".capitalize()
         late_group_msg = (
-            f"👤 <a href=\"tg://user?id={uid}\">{safe_name}</a>💸+{uid}\\n"
-            f"📅 {now_dt.strftime('%Y/%m/%d %H:%M:%S')}\\n"
-            f"🌙 {shift_name} ⚠️ Late {late_duration}"
+            f'👤 <a href="tg://user?id={uid}">{safe_name}</a> 💸+{uid}\n'
+            f'📅 {now_dt.strftime("%Y/%m/%d %H:%M:%S")}\n'
+            f'🌙 {shift_name} ⚠️ Late {late_duration}'
         )
         send_late_notice(late_group_msg, parse_mode="HTML")
 
