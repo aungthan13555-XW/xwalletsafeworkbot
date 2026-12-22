@@ -274,13 +274,14 @@ def _attendance_push_worker():
         finally:
             attendance_event_queue.task_done()
 
-def push_xwallet_attendance(action, uid, break_type="Other", event_at=None):
+def push_xwallet_attendance(action, uid, break_type="Other", event_at=None, employee_name=None):
     """Queue an attendance event; never calls Telegram getUpdates or blocks Bot A handlers."""
     if not XWALLET_ATTENDANCE_URL or not ATTENDANCE_INGEST_SECRET:
         return
     payload = {
         "action": action,
         "telegram_user_id": str(uid),
+        "employee_name": str(employee_name or ""),
         "group_chat_id": str(GROUP_CHAT_ID or ""),
         "break_type": break_type or "Other",
         "event_at": event_at.isoformat() if event_at else now().isoformat(),
@@ -786,7 +787,7 @@ def check_out(uid, name):
     shift_info = checkin_info["shift"]
     logical_date = checkin_info["logical_date"]
     out_time = now()
-    push_xwallet_attendance("checkout", uid, event_at=out_time)
+    push_xwallet_attendance("checkout", uid, event_at=out_time, employee_name=name)
     
     # 1. 动态计算班次结束时间
     shift_end_dt = datetime.combine(logical_date, shift_info["end"], tzinfo=LOCAL_TZ)

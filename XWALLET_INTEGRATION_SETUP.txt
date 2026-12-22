@@ -100,3 +100,35 @@ Railway restart recovery (added in this version)
   that was active only in the old process memory before runtime_state.json
   existed. Deploy at a shift boundary if possible. After the first successful
   Check In / activity action, subsequent restarts can restore the saved state.
+
+
+SaveForward No-Effective overtime integration
+----------------------------------------------
+For the SaveForward service, configure:
+- ATTENDANCE_GROUP_ID=-1003303517728
+- ATTENDANCE_INGEST_SECRET=<same shared secret configured on this attendance bot>
+- DATA_FILE=/data/data.json
+- Attach the SaveForward Railway Volume at /data.
+
+For this X-Wallet Work Bot service, configure:
+- XWALLET_ATTENDANCE_URL=https://saveforward-production-311543cd.up.railway.app
+- ATTENDANCE_INGEST_SECRET=<same shared secret as SaveForward>
+- GROUP_CHAT_ID=-1003303517728 (the group where this bot posts checkout messages)
+- DATA_DIR=/app/data (or the exact mount path of this bot's own Railway Volume)
+
+When an employee checks out, this bot sends a signed-by-shared-secret server-to-server
+event including the employee Telegram User ID, display name, attendance group ID,
+checkout timestamp, and unique event ID. SaveForward matches by Telegram User ID,
+not by display name, to prevent accidental wrong-person mentions.
+
+SaveForward creates the daily No Effective list at 09:30 Yangon time by checking
+for valid, non-cancelled forwards from the previous day 20:30 through today 09:30.
+It stores 30-minute overtime tasks in its /data/data.json Volume. A checkout event
+between 09:30 and 10:00 for an employee with a pending task immediately triggers
+a mention in ATTENDANCE_GROUP_ID. A checkout at or after 10:00 completes the task
+without an early-checkout warning.
+
+Add SaveForward Bot to the attendance group and allow it to send messages. It does
+not need administrator rights unless the group restricts ordinary members from
+sending messages. It does not need to read the other bot's messages; the attendance
+bot pushes the checkout event directly to SaveForward's authenticated HTTP endpoint.
