@@ -291,7 +291,21 @@ def push_xwallet_attendance(action, uid, break_type="Other", event_at=None):
     except Exception as exc:
         print(f"⚠️ Could not queue X-WALLET attendance event: {exc}")
 
-ADMIN_ID = int(os.getenv("ADMIN_ID")) if os.getenv("ADMIN_ID") else None
+def _parse_id_env(*names):
+    """Read Telegram IDs from Railway variables (comma/semicolon/space separated)."""
+    parsed = set()
+    for env_name in names:
+        for value in re.split(r"[,;\s]+", os.getenv(env_name, "").strip()):
+            if value:
+                try:
+                    parsed.add(int(value))
+                except ValueError:
+                    print(f"⚠️ Ignoring invalid Telegram ID in {env_name}: {value!r}")
+    return parsed
+
+# Every ID in ADMIN_ID or ADMIN_IDS is permanently exempt from missed-check-in alerts.
+ADMIN_IDS = _parse_id_env("ADMIN_ID", "ADMIN_IDS")
+ADMIN_ID = next(iter(ADMIN_IDS), None)  # backward compatibility for existing admin checks
 LATE_BOT_TOKEN = os.getenv("LATE_BOT_TOKEN")
 LATE_GROUP_ID = int(os.getenv("LATE_GROUP_ID")) if os.getenv("LATE_GROUP_ID") else None
 
@@ -335,9 +349,9 @@ def ordinal(n):
     return f"{n}{ {1:'st', 2:'nd', 3:'rd'}.get(n % 10, 'th') }"
 
 # ===== 用户配置 =====
-HR_USERS = {6917597442,8976501178,8163895281,5894768140}
-FINDING_USERS = {}
-CUSTOM_NIGHT_USERS = {8766878959,9264236793,7019129316,8018330760,8786078949,8309550044,6817320409,1611851269,587512126,7663079022}
+# HR IDs are configured only in Railway using comma-separated Telegram IDs.
+HR_USERS = _parse_id_env("HR_IDS")
+# All non-HR users automatically use the standard night shift.
 
 # ===== Memory =====
 user_activity = {}
@@ -516,16 +530,10 @@ def get_attendance_summary(uid):
     return len(month_days), len(total_days)
 
 def get_shift_standard(dt, uid):
-    t = dt.time()
     if uid in HR_USERS:
         return {"role": "HR", "shift": "DAY", "start": time(9, 0), "end": time(19, 0)}
-    if uid in FINDING_USERS:
-        if time(7, 0) <= t <= time(12, 0):
-            return {"role": "FINDING", "shift": "MORNING", "start": time(7, 0), "end": time(12, 0)}
-        if t >= time(19, 0) or t < time(2, 0):
-            return {"role": "FINDING", "shift": "NIGHT", "start": time(19, 0), "end": time(2, 0), "cross_day": True}
-        return {"role": "FINDING", "shift": "MORNING", "start": time(7, 0), "end": time(12, 0)}
-    return {"role": "PROMO", "shift": "NIGHT", "start": time(20, 30), "end": time(9, 30), "cross_day": True}
+    # All non-HR employees use the same standard night shift.
+    return {"role": "STAFF", "shift": "NIGHT", "start": time(20, 30), "end": time(9, 30), "cross_day": True}
 
 # ===== Send functions =====
 def send_group(msg, parse_mode=None):
@@ -554,6 +562,10 @@ def check_missing_checkins():
             all_staff = REGISTERED_USERS
 
             for uid in all_staff:
+                # Admin IDs configured in Railway are permanently exempt from missed-check-in checks.
+                if uid in ADMIN_IDS:
+                    continue
+
                 month_key = today.strftime("%Y-%m")
                 date_key = today.strftime("%Y-%m-%d")
                 rec = ATTENDANCE.get(uid, {}).get(month_key, {}).get(date_key, {})
@@ -567,27 +579,11 @@ def check_missing_checkins():
                             MISSED_CHECK_SENT.add(key)
                     continue
 
-                if uid in FINDING_USERS:
-                    m_limit = datetime.combine(today, time(7, 4), tzinfo=LOCAL_TZ)
-                    key_m = (uid, "FINDING_M", today)
-                    if m_limit <= now_dt < m_limit + timedelta(seconds=60) and key_m not in MISSED_CHECK_SENT:
-                        if not rec.get("morning_checkin") and not _leave_approved_for_date(uid, today):
-                            send_late_notice_by_id(uid, "FINDING 早班")
-                            MISSED_CHECK_SENT.add(key_m)
-                    
-                    n_limit = datetime.combine(today, time(19, 4), tzinfo=LOCAL_TZ)
-                    key_n = (uid, "FINDING_N", today)
-                    if n_limit <= now_dt < n_limit + timedelta(seconds=60) and key_n not in MISSED_CHECK_SENT:
-                        if not rec.get("night_checkin") and not _leave_approved_for_date(uid, today):
-                            send_late_notice_by_id(uid, "FINDING 晚班")
-                            MISSED_CHECK_SENT.add(key_n)
-                    continue
-
                 p_limit = datetime.combine(today, time(20, 34), tzinfo=LOCAL_TZ)
                 key_p = (uid, "PROMO_NIGHT_NEW", today)
                 if p_limit <= now_dt < p_limit + timedelta(seconds=60) and key_p not in MISSED_CHECK_SENT:
                     if not rec.get("checkin") and not rec.get("night_checkin") and not _leave_approved_for_date(uid, today):
-                        send_late_notice_by_id(uid, "推广/夜班(20:30)")
+                        send_late_notice_by_id(uid, "普通员工夜班(20:30)")
                         MISSED_CHECK_SENT.add(key_p)
 
         except Exception as e:
@@ -608,14 +604,7 @@ def send_late_notice_by_id(uid, role_name):
 
 # ===== Admin commands for monthly discipline records =====
 def _is_discipline_admin(message):
-    if not message.from_user:
-        return False
-    allowed_ids = {ADMIN_ID} if ADMIN_ID else set()
-    raw_admin_ids = os.getenv("ADMIN_IDS", "")
-    for value in re.split(r"[,;\\s]+", raw_admin_ids.strip()):
-        if value.isdigit():
-            allowed_ids.add(int(value))
-    return message.from_user.id in allowed_ids
+    return bool(message.from_user and message.from_user.id in ADMIN_IDS)
 
 @bot.message_handler(commands=["leaveapproved"])
 def admin_leave_approved(message):
@@ -911,23 +900,8 @@ def check_in(uid, name):
         safe_pm(uid, "⛔ 当前不在你的上班班次时间内")
         return
 
-    if shift_info["role"] in ("FINDING", "PROMO", "CUSTOM"):
-        night_start = time(19, 0)
-        if shift_info["role"] == "CUSTOM":
-            night_start = time(20, 30)
-        if time(12, 0) <= now_dt.time() < night_start:
-            shift_info = {
-                "role": shift_info["role"],
-                "shift": "NIGHT",
-                "start": night_start,
-                "end": time(10, 30) if shift_info["role"] == "CUSTOM" else time(2, 0),
-                "cross_day": True
-            }
-
     logical_date = now_dt.date()
-    if (shift_info["role"] in ("FINDING", "PROMO", "CUSTOM")
-        and shift_info.get("shift") == "NIGHT"
-        and now_dt.time() < time(3, 0)):
+    if shift_info.get("shift") == "NIGHT" and now_dt.time() < time(3, 0):
         logical_date -= timedelta(days=1)
 
     shift_start_dt = datetime.combine(logical_date, shift_info["start"], tzinfo=LOCAL_TZ)
@@ -949,13 +923,10 @@ def check_in(uid, name):
     ATTENDANCE[uid][month_key].setdefault(date_key, {})
     day_rec = ATTENDANCE[uid][month_key][date_key]
 
-    if shift_info["role"] in ("FINDING", "PROMO"):
-        if shift_info["shift"] == "MORNING":
-            day_rec["morning_checkin"] = now_dt
-        elif shift_info["shift"] == "NIGHT":
-            day_rec["night_checkin"] = now_dt
-    else:
+    if shift_info["role"] == "HR":
         day_rec["checkin"] = now_dt
+    else:
+        day_rec["night_checkin"] = now_dt
 
     day_rec["late_minutes"] = max(day_rec.get("late_minutes", 0), late_minutes)
     if late_minutes > 0:
