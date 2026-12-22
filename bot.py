@@ -348,6 +348,13 @@ def ordinal(n):
         return f"{n}th"
     return f"{n}{ {1:'st', 2:'nd', 3:'rd'}.get(n % 10, 'th') }"
 
+def format_duration_hms(total_seconds):
+    """Format a non-negative duration as hours, minutes, and seconds."""
+    seconds = max(0, int(total_seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}h {minutes}m {seconds}s"
+
 # ===== 用户配置 =====
 # HR IDs are configured only in Railway using comma-separated Telegram IDs.
 HR_USERS = _parse_id_env("HR_IDS")
@@ -808,15 +815,21 @@ def check_out(uid, name):
     is_night_finish = (shift_info.get("cross_day") and out_time.time() < time(2, 0))
     
     if not is_night_finish and out_time < shift_end_dt:
-        early_leave = int((shift_end_dt - out_time).total_seconds() // 60)
-        if early_leave > 5: 
-            status_msg = f"⚠️ Early Leave: {early_leave} min"
+        early_leave_seconds = max(0, int((shift_end_dt - out_time).total_seconds()))
+        early_leave_minutes = early_leave_seconds // 60
+        early_leave_duration = format_duration_hms(early_leave_seconds)
+        if early_leave_seconds > 5 * 60:
+            status_msg = f"⚠️ Early Leave: {early_leave_duration}"
             _record_discipline(
                 uid, "early_leave", event_type="early_leave",
                 event_id=f"early:{uid}:{logical_date.isoformat()}:{shift_info.get('shift')}",
-                details={"early_leave_minutes": early_leave}
+                details={
+                    "early_leave_minutes": early_leave_minutes,
+                    "early_leave_seconds": early_leave_seconds,
+                    "early_leave_duration": early_leave_duration
+                }
             )
-            late_group_out_msg = f"👤 <a href=\"tg://user?id={uid}\">{name}</a>💸+{uid} 提前下班 ⚠️ Early Leave: {early_leave} min"
+            late_group_out_msg = f"👤 <a href=\"tg://user?id={uid}\">{name}</a>💸+{uid} 提前下班 ⚠️ Early Leave: {early_leave_duration}"
             send_late_notice(late_group_out_msg, parse_mode="HTML")
 
     # 4. Monthly discipline summary.
@@ -919,9 +932,9 @@ def check_in(uid, name):
 
     shift_start_dt = datetime.combine(logical_date, shift_info["start"], tzinfo=LOCAL_TZ)
     
-    late_minutes = 0
-    if now_dt > shift_start_dt:
-        late_minutes = int((now_dt - shift_start_dt).total_seconds() // 60)
+    late_seconds = max(0, int((now_dt - shift_start_dt).total_seconds()))
+    late_minutes = late_seconds // 60  # Keep the existing minutes field for monthly summaries.
+    late_duration = format_duration_hms(late_seconds)
 
     CHECK_IN_STATUS[uid] = {
         "time": now_dt,
@@ -942,22 +955,27 @@ def check_in(uid, name):
         day_rec["night_checkin"] = now_dt
 
     day_rec["late_minutes"] = max(day_rec.get("late_minutes", 0), late_minutes)
-    if late_minutes > 0:
+    if late_seconds > 0:
         _record_discipline(
             uid, "late", event_type="late",
             event_id=f"late:{uid}:{logical_date.isoformat()}:{shift_info.get('shift')}",
-            details={"late_minutes": late_minutes, "shift": shift_info.get("shift")}
+            details={
+                "late_minutes": late_minutes,
+                "late_seconds": late_seconds,
+                "late_duration": late_duration,
+                "shift": shift_info.get("shift")
+            }
         )
 
     msg = f"✅ {name} checked in at {now_dt.strftime('%I:%M:%S %p')}"
-    if late_minutes > 0:
-        msg += f" ⚠️ Late {late_minutes} min"
+    if late_seconds > 0:
+        msg += f" ⚠️ Late {late_duration}"
     send_group(msg)
 
     # 🟢【迟到】异常通知群 @提及
     if late_minutes > 0:
         shift_name = f"{shift_info['shift']}".lower() # 获取班次名 (morning / night)
-        late_group_msg = f"👤 <a href=\"tg://user?id={uid}\">{name}</a>💸+{uid}{shift_name} ⚠️ late {late_minutes}min"
+        late_group_msg = f"👤 <a href=\"tg://user?id={uid}\">{name}</a>💸+{uid}{shift_name} ⚠️ late {late_duration}"
         send_late_notice(late_group_msg, parse_mode="HTML")
 
     save_attendance()
@@ -966,7 +984,7 @@ def check_in(uid, name):
     bot_checkin_pm = (
         f"✅ 已上班 {name} checked in at {now_dt.strftime('%I:%M:%S %p')}\n"
         f"👔 班次：{shift_info['role']} {shift_info['shift']}\n"
-        f"⏰ 迟到：{late_minutes} 分钟"
+        f"⏰ 迟到：{late_duration}"
     )
     safe_pm(uid, bot_checkin_pm, reply_markup=main_keyboard())
 
