@@ -580,16 +580,61 @@ def send_late_notice(msg, parse_mode=None):
 # ===== 未打卡提醒 =====
 MISSED_CHECK_SENT = set()
 
+# Cache group membership checks to avoid calling Telegram for every employee every 30 seconds.
+GROUP_MEMBERSHIP_CACHE = {}
+GROUP_MEMBERSHIP_CACHE_TTL = 300  # seconds
+
+def is_active_attendance_group_member(uid):
+    """
+    Return False only when Telegram explicitly reports that the user is no longer
+    in the configured attendance group. Temporary API errors never unregister staff.
+    """
+    if not GROUP_CHAT_ID:
+        return True
+
+    now_mono = time_module.monotonic()
+    cached = GROUP_MEMBERSHIP_CACHE.get(uid)
+    if cached and now_mono - cached[0] < GROUP_MEMBERSHIP_CACHE_TTL:
+        return cached[1]
+
+    try:
+        member = bot.get_chat_member(GROUP_CHAT_ID, uid)
+        status = str(getattr(member, "status", "")).lower()
+        is_member = getattr(member, "is_member", None)
+
+        active = status not in ("left", "kicked", "banned")
+        if status == "restricted" and is_member is False:
+            active = False
+
+        GROUP_MEMBERSHIP_CACHE[uid] = (now_mono, active)
+        return active
+    except Exception as exc:
+        # Do not remove a registered employee because Telegram temporarily failed.
+        print(f"⚠️ Could not verify attendance-group membership for {uid}; keeping registration: {exc}")
+        GROUP_MEMBERSHIP_CACHE[uid] = (now_mono, True)
+        return True
+
 def check_missing_checkins():
     while True:
         try:
             now_dt = now()
             today = now_dt.date()
-            all_staff = REGISTERED_USERS
+            all_staff = list(REGISTERED_USERS)
+            removed_users = []
 
             for uid in all_staff:
                 # Admin IDs configured in Railway are permanently exempt from missed-check-in checks.
                 if uid in ADMIN_IDS:
+                    continue
+
+                # Employees who left or were removed from the attendance group are
+                # unregistered automatically and no longer receive missed-check-in alerts.
+                if not is_active_attendance_group_member(uid):
+                    REGISTERED_USERS.discard(uid)
+                    removed_users.append(uid)
+                    GROUP_MEMBERSHIP_CACHE.pop(uid, None)
+                    save_registered_users()
+                    print(f"ℹ️ Removed former group member {uid} from attendance monitoring.")
                     continue
 
                 month_key = today.strftime("%Y-%m")
@@ -731,6 +776,7 @@ def start(message):
     if message.from_user.is_bot:
         return
     uid = message.from_user.id
+    GROUP_MEMBERSHIP_CACHE.pop(uid, None)
 
     if uid not in REGISTERED_USERS:
         REGISTERED_USERS.add(uid)
